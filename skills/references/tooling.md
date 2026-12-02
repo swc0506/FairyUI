@@ -66,3 +66,16 @@
 - **改正在运行的编辑器**（改属性、动效编辑、保存验证、发布、图片/字体导入）→ 用 `mcp__fgui__*`，前提是编辑器已打开该工程。
 - **批量生成、离线改 XML、生成视图类、预览渲染** → 用 `fairyui_*`。
 - 两边都会写同一个 XML 文件：编辑器开着时优先只用 MCP 改，避免编辑器保存覆盖掉磁盘上的离线修改。
+
+### 接入管理
+
+`fairyui_mcp` 负责这条连接本身：
+
+| action | 用途 |
+| --- | --- |
+| `status` | 体检：uv/git、bridge 仓库与版本、`.venv`、工程与编辑器插件、bundle 与工具是否就绪 |
+| `install` | 幂等安装（clone → uv sync → 装编辑器插件 → 生成并安装 `@local/fgui-mcp` 配置型 bundle → 等工具注册） |
+| `uninstall` | 只移除 bundle，保留 bridge 与工程内插件 |
+| `decline` / `undecided` | 关闭 / 恢复"是否安装 MCP"的建议 |
+
+需要"编辑器配合"的操作（保存验证、发布、导入资源、改已打开文档）而 `mcp__fgui__*` 不存在时，先问用户是否安装 MCP，再执行 `fairyui_mcp action=install` 并传该工程目录。

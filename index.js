@@ -58,6 +58,27 @@ import {
   removeTransitionText,
   upsertTransitionText,
 } from './lib/transitions.js';
+import {
+  BUNDLE_NAME,
+  DEFAULT_SERVER_NAME,
+  bridgeFromBundlePatch,
+  bridgeVersion,
+  configureState,
+  editorPluginInstalled,
+  findGit,
+  findProjects,
+  findUv,
+  isBridgeCheckout,
+  isDeclined,
+  projectFromBundlePatch,
+  readSettings,
+  resolveProjectDir,
+  runCommand,
+  setDeclined,
+  stateDir,
+  writeBundle,
+  writeSettings,
+} from './lib/mcp.js';
 
 export const inject = ['tools'];
 
@@ -514,6 +535,53 @@ const layoutParam = {
 
 export function apply(ctx, config) {
   const cfg = config && typeof config === 'object' ? config : {};
+
+  // ---- MCP (fgui-agent-bridge) integration -------------------------------------------
+  // Paths default to siblings of this plugin: <plugins>/dsh-fairyui + <plugins>/fgui-agent-bridge.
+  configureState(import.meta.dirname);
+  const siblings = path.dirname(import.meta.dirname);
+  const mcpConfig = {
+    bridgePath: cfg.bridgePath || path.join(siblings, 'fgui-agent-bridge'),
+    bundleDir: cfg.bundleDir || path.join(siblings, 'fgui-mcp'),
+    serverName: cfg.mcpServerName || DEFAULT_SERVER_NAME,
+    projectPath: cfg.mcpProjectPath || readSettings().projectPath,
+    uvPath: cfg.uvPath,
+  };
+  // Fall back to what an existing bundle patch records (hand-installed profile, first run).
+  if (!mcpConfig.projectPath) mcpConfig.projectPath = projectFromBundlePatch(mcpConfig.bundleDir);
+  if (!cfg.bridgePath) mcpConfig.bridgePath = bridgeFromBundlePatch(mcpConfig.bundleDir) || mcpConfig.bridgePath;
+
+  /** Present when the MCP row has registered at least one tool. */
+  const mcpToolsPresent = () => {
+    try {
+      return !!ctx.tools.get(`mcp__${mcpConfig.serverName}__fgui_ping`);
+    } catch {
+      return false;
+    }
+  };
+
+  // Tell the agent — and through it, the user — that the optional MCP is available but absent.
+  // DSH has no install-time dialog, so activation surfaces the proposal in runtime context and
+  // `fairyui_mcp` performs the install once the user agrees.
+  const promptService = ctx.get('systemPrompt');
+  const offerRegistered = { current: false };
+  if (promptService && !mcpToolsPresent() && !isDeclined()) {
+    offerRegistered.current = true;
+    ctx.effect(() =>
+      promptService.context({
+        name: 'fairyui-mcp-offer',
+        order: 900,
+        text: () =>
+          mcpToolsPresent()
+            ? ''
+            : [
+                'FairyGUI MCP（fgui-agent-bridge）尚未安装：它能让 Agent 直接读写**正在运行的** FairyGUI Editor —— 改属性、编辑动效、保存并重载验证、导入图片/字体、发布。',
+                '当用户要做这类"需要编辑器配合"的操作，或第一次要求拼装/修改界面时，先问一句是否安装 MCP；用户同意后调用 `fairyui_mcp`（action="install"，project 传该 FairyGUI 工程目录）。',
+                '用户明确不需要时调用 `fairyui_mcp`（action="decline"），本条提示就不再出现。只用离线 XML 工具（fairyui_build / fairyui_transition 等）也完全可以完成拼装。',
+              ].join('\n'),
+      }),
+    );
+  }
 
   // Optional: expose the bundled FairyGUI manual as a runtime skill. Registered into the
   // global layer (this is a host bundle) and disposed with the plugin fiber.
@@ -2073,6 +2141,263 @@ export function apply(ctx, config) {
         insertedLocks: built.insertedLocks,
         warnings,
       });
+    },
+  });
+
+  // ---- fairyui_mcp: optional fgui-agent-bridge MCP install / status / removal ----------
+  const pluginManager = () => {
+    try {
+      return ctx.get('pluginManager');
+    } catch {
+      return undefined;
+    }
+  };
+
+  async function mcpBundleInstalled() {
+    const pm = pluginManager();
+    if (!pm) return undefined;
+    try {
+      const bundles = await pm.listBundles();
+      const hit = bundles.find((item) => item.name === BUNDLE_NAME);
+      return hit ? { installed: !!hit.installed, enabled: !!hit.enabled, version: hit.version } : { installed: false, enabled: false };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function mcpStatus(args, exec) {
+    const project = resolveProjectDir(args.project || mcpConfig.projectPath);
+    const uv = await findUv(mcpConfig.uvPath);
+    const git = await findGit();
+    const bridge = isBridgeCheckout(mcpConfig.bridgePath);
+    const bundle = await mcpBundleInstalled();
+    return toJson({
+      ok: true,
+      action: 'status',
+      serverName: mcpConfig.serverName,
+      tools: {
+        prefix: `mcp__${mcpConfig.serverName}__`,
+        present: mcpToolsPresent(),
+      },
+      bundle: {
+        name: BUNDLE_NAME,
+        path: mcpConfig.bundleDir,
+        exists: fs.existsSync(mcpConfig.bundleDir),
+        ...(bundle || { installed: null }),
+      },
+      bridge: {
+        path: mcpConfig.bridgePath,
+        checkout: bridge,
+        version: bridge ? bridgeVersion(mcpConfig.bridgePath) : null,
+        synced: bridge ? fs.existsSync(path.join(mcpConfig.bridgePath, '.venv')) : false,
+      },
+      project: project
+        ? { path: project, editorPlugin: editorPluginInstalled(project) }
+        : { path: null, editorPlugin: null, hint: '尚未选择 FairyGUI 工程；安装时传 project' },
+      prerequisites: { uv, git },
+      declined: isDeclined(),
+      offer: {
+        promptService: !!promptService,
+        registered: offerRegistered.current,
+        note: '插件激活时若 MCP 工具不存在且未被拒绝，会向运行时上下文写入安装建议，由 Agent 询问用户。',
+      },
+      stateDir: stateDir(),
+      ready: !!(uv && bridge && fs.existsSync(path.join(mcpConfig.bridgePath, '.venv')) && project && editorPluginInstalled(project)),
+      next: mcpToolsPresent()
+        ? ['MCP 已连接，可直接使用 mcp__' + mcpConfig.serverName + '__fgui_* 工具。']
+        : [
+            '向用户确认是否安装；需要 UV、Git 与一个已安装编辑器插件的 FairyGUI 工程。',
+            '安装：fairyui_mcp { action: "install", project: "<工程目录>" }',
+          ],
+    });
+  }
+
+  async function mcpInstall(args, exec) {
+    const steps = [];
+    const warnings = [];
+    const project = resolveProjectDir(args.project || mcpConfig.projectPath);
+    if (!project) {
+      const found = findProjects(path.resolve(ctx.get('workingDirectory')?.defaultDirectory || process.cwd()), 2);
+      throw new Error(
+        `需要 FairyGUI 工程目录（含 .fairy 文件）；传 project 参数。` +
+          (found.length ? ` 发现：${found.join(', ')}` : ''),
+      );
+    }
+    if (!fs.existsSync(path.join(project, 'package.xml')) && !fs.existsSync(path.join(project, 'assets'))) {
+      warnings.push(`"${project}" 下没有 assets/，可能不是 FairyGUI 工程目录`);
+    }
+
+    const uv = await findUv(mcpConfig.uvPath || (typeof args.uvPath === 'string' ? args.uvPath : undefined));
+    if (!uv) throw new Error('未找到 uv；请先安装 uv（https://docs.astral.sh/uv/），或用 uvPath 指定路径');
+
+    // 1. Bridge checkout
+    if (!isBridgeCheckout(mcpConfig.bridgePath)) {
+      const git = await findGit();
+      if (!git) throw new Error('缺少 git，无法克隆 fgui-agent-bridge');
+      fs.mkdirSync(path.dirname(mcpConfig.bridgePath), { recursive: true });
+      if (fs.existsSync(mcpConfig.bridgePath) && fs.readdirSync(mcpConfig.bridgePath).length > 0) {
+        throw new Error(`目录已存在且不是 bridge 仓库：${mcpConfig.bridgePath}`);
+      }
+      const clone = await runCommand(git, ['clone', '--depth', '1', args.repo || 'https://github.com/Wilson520403/fgui-agent-bridge.git', mcpConfig.bridgePath], {
+        timeoutMs: 300000,
+      });
+      steps.push({ step: 'clone', code: clone.code, ok: clone.code === 0 });
+      if (clone.code !== 0) throw new Error(`克隆失败：${clone.stderr || clone.stdout}`);
+    } else {
+      steps.push({ step: 'clone', skipped: true, reason: 'bridge 仓库已存在' });
+    }
+
+    // 2. Python environment
+    if (!fs.existsSync(path.join(mcpConfig.bridgePath, '.venv'))) {
+      const sync = await runCommand(uv, ['sync', '--frozen'], {
+        cwd: mcpConfig.bridgePath,
+        timeoutMs: 600000,
+        env: { UV_LINK_MODE: 'copy' },
+      });
+      steps.push({ step: 'uv-sync', code: sync.code, ok: sync.code === 0 });
+      if (sync.code !== 0) throw new Error(`uv sync 失败：${(sync.stderr || sync.stdout).slice(0, 1500)}`);
+    } else {
+      steps.push({ step: 'uv-sync', skipped: true, reason: '.venv 已存在' });
+    }
+
+    // 3. Editor plugin inside the FairyGUI project
+    if (!editorPluginInstalled(project) || args.force === true) {
+      const sync = await runCommand(
+        uv,
+        ['run', 'python', 'scripts/sync_to_project.py', '--project', project, '--apply'],
+        { cwd: mcpConfig.bridgePath, timeoutMs: 180000, env: { PYTHONIOENCODING: 'utf-8' } },
+      );
+      steps.push({ step: 'editor-plugin', code: sync.code, ok: sync.code === 0 });
+      if (sync.code !== 0) throw new Error(`安装编辑器插件失败：${(sync.stderr || sync.stdout).slice(0, 1500)}`);
+      warnings.push('编辑器插件已写入工程 plugins/agent-bridge/；需要重新打开 FairyGUI 工程才会加载。');
+    } else {
+      steps.push({ step: 'editor-plugin', skipped: true, reason: '工程内已有 plugins/agent-bridge/' });
+    }
+
+    // 4. Configuration-only bundle
+    writeBundle(mcpConfig.bundleDir, {
+      serverName: mcpConfig.serverName,
+      uvPath: uv,
+      bridgePath: mcpConfig.bridgePath,
+      projectPath: project,
+    });
+    steps.push({ step: 'bundle', ok: true, path: mcpConfig.bundleDir });
+
+    // 5. Install (or reinstall) the bundle into this profile
+    const pm = pluginManager();
+    if (!pm) throw new Error('当前 Harness 没有 pluginManager 服务，无法安装 bundle；请手动执行 plugin_manager install_bundle');
+    const before = await mcpBundleInstalled();
+    if (before && before.installed) {
+      const removed = await pm.removeBundle(BUNDLE_NAME);
+      steps.push({ step: 'remove-bundle', application: removed && removed.application });
+    }
+    const installed = await pm.installBundle(mcpConfig.bundleDir);
+    steps.push({ step: 'install-bundle', application: installed && installed.application, changed: installed && installed.changed });
+    if (installed && installed.error) {
+      throw new Error(`安装 bundle 失败：${installed.error.code || ''} ${installed.error.diagnostic || ''}`.trim());
+    }
+
+    writeSettings({ projectPath: project, bridgePath: mcpConfig.bridgePath, serverName: mcpConfig.serverName, installedAt: new Date().toISOString() });
+    mcpConfig.projectPath = project;
+    setDeclined(false);
+
+    // 6. Wait briefly for the MCP tools to register
+    let present = mcpToolsPresent();
+    for (let i = 0; i < 20 && !present; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      present = mcpToolsPresent();
+    }
+    if (!present) {
+      warnings.push(
+        'bundle 已安装但 MCP 工具暂未出现：确认 FairyGUI Editor 已打开该工程并重新打开了工程（插件加载）；' +
+          '工具出现前 mcp__* 不可用。',
+      );
+    }
+
+    return toJson({
+      ok: true,
+      action: 'install',
+      serverName: mcpConfig.serverName,
+      toolPrefix: `mcp__${mcpConfig.serverName}__`,
+      toolsPresent: present,
+      project,
+      bridge: { path: mcpConfig.bridgePath, version: bridgeVersion(mcpConfig.bridgePath) },
+      bundle: { name: BUNDLE_NAME, path: mcpConfig.bundleDir, application: installed && installed.application },
+      steps,
+      warnings,
+      next: present
+        ? ['用 mcp__' + mcpConfig.serverName + '__fgui_ping 验证；之后可用 fgui_status / fgui_list_packages 等。']
+        : ['重新打开 FairyGUI 工程让编辑器插件生效，然后再试。'],
+    });
+  }
+
+  async function mcpUninstall() {
+    const pm = pluginManager();
+    if (!pm) throw new Error('当前 Harness 没有 pluginManager 服务');
+    const before = await mcpBundleInstalled();
+    if (!before || !before.installed) {
+      return toJson({ ok: true, action: 'uninstall', removed: false, note: 'bundle 未安装' });
+    }
+    const removed = await pm.removeBundle(BUNDLE_NAME);
+    return toJson({
+      ok: true,
+      action: 'uninstall',
+      removed: true,
+      application: removed && removed.application,
+      note: '已断开 MCP 并注销 mcp__* 工具；Bridge 仓库与工程内编辑器插件保留。',
+    });
+  }
+
+  ctx.tools.register({
+    name: 'fairyui_mcp',
+    description:
+      'Optional FairyGUI MCP companion (fgui-agent-bridge): install, inspect or remove the local MCP server that lets the agent read and edit a RUNNING FairyGUI editor project (attributes, transitions, save verification, imports, publishing) through mcp__<server>__* tools. action=status reports prerequisites (uv, git, bridge checkout, editor plugin, bundle) without changing anything; action=install clones the bridge (if missing), runs uv sync, installs the editor plugin into the given FairyGUI project, writes a configuration-only bundle and installs it into this profile; action=uninstall removes the bundle only; action=decline hides the install suggestion for this profile. Installing requires a FairyGUI project directory and the user consenting to the optional dependency; the offline fairyui_* tools work without it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['status', 'install', 'uninstall', 'decline', 'undecided'],
+          description: 'status (default) / install / uninstall / decline (hide the offer) / undecided (show it again).',
+        },
+        project: {
+          type: 'string',
+          description: 'FairyGUI project directory (or its .fairy file). Required for install unless one was saved earlier.',
+        },
+        repo: { type: 'string', description: 'Bridge repository URL (default the upstream GitHub repo).' },
+        uvPath: { type: 'string', description: 'Explicit uv executable path when it is not on PATH.' },
+        force: { type: 'boolean', description: 'Reinstall the editor plugin even when the project already has it.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => {
+        if (!value || value.ok === false) return asText(value, 'FairyGUI MCP: failed');
+        if (value.action === 'status') {
+          return asText(value, value.tools.present ? `MCP connected (${value.tools.prefix}*)` : `MCP not installed · ready=${value.ready}`);
+        }
+        if (value.action === 'install') return asText(value, value.toolsPresent ? 'MCP installed and connected' : 'MCP installed');
+        if (value.action === 'uninstall') return asText(value, value.removed ? 'MCP removed' : 'MCP was not installed');
+        return asText(value, `MCP offer ${value.action}`);
+      },
+    },
+    isConcurrencySafe: () => false,
+    async execute(args, exec) {
+      const action = String(args.action || 'status');
+      if (action === 'status') return mcpStatus(args, exec);
+      if (action === 'install') return mcpInstall(args, exec);
+      if (action === 'uninstall') return mcpUninstall();
+      if (action === 'decline') {
+        setDeclined(true);
+        return toJson({ ok: true, action, declined: true, marker: path.join(stateDir(), 'mcp-declined') });
+      }
+      if (action === 'undecided') {
+        setDeclined(false);
+        return toJson({ ok: true, action, declined: false });
+      }
+      throw new Error(`unknown action "${action}"`);
     },
   });
 }

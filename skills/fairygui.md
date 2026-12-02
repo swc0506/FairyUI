@@ -63,6 +63,7 @@ settings/                            # 适配、发布配置
 | `fairyui_template` | 建扩展模板（Button/Label/ProgressBar/Slider/ComboBox/Tree/Window） |
 | `fairyui_conventions` / `fairyui_lint` / `fairyui_package_create` | 规范读写 / 命名检查 / 建包 |
 | `fairyui_open` | 用编辑器打开工程 |
+| `fairyui_mcp` | 安装/体检/移除可选的 fgui-agent-bridge MCP（`mcp__fgui__*`） |
 
 标准流程：
 

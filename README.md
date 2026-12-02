@@ -4,6 +4,25 @@ DSH Host 插件：让 Agent 看懂 UI 示意图里的组件类型，按工程规
 
 FairyGUI 工程是纯 XML：`<工程>.fairy` + `assets/<包>/package.xml` + 每个元件一个 XML。插件直接读写这套格式，不要求编辑器常开。
 
+## 与 FairyGUI MCP 联动（可选）
+
+拼装器可以对接 [fgui-agent-bridge](https://github.com/Wilson520403/fgui-agent-bridge) 的 MCP 服务：它驱动**正在运行的** FairyGUI Editor，能改属性、编辑动效、保存并关闭重开验证、导入图片/字体、发布。离线 `fairyui_*` 工具不依赖它。
+
+**安装时怎么提示**：DSH 没有“安装完成弹窗”的钩子，插件用官方机制替代——激活时若检测不到 `mcp__<server>__*` 工具且用户未拒绝，就向运行时上下文写入一条安装建议，Agent 看到后会**先问用户是否安装**；同意则调用工具完成安装，拒绝则调用 `decline` 后不再提示。
+
+**工具 `fairyui_mcp`**
+
+| action | 行为 |
+| --- | --- |
+| `status`（默认） | 只读体检：uv/git、bridge 仓库与版本、`.venv`、工程与编辑器插件、bundle 安装状态、工具是否已注册、是否已拒绝 |
+| `install` | 幂等安装：缺失则 clone bridge → `uv sync --frozen` → 往工程装编辑器插件 → 生成配置型 bundle → 装进当前 profile → 等 MCP 工具注册 |
+| `uninstall` | 只移除 bundle（断开 MCP、注销工具），保留 bridge 仓库与工程内编辑器插件 |
+| `decline` / `undecided` | 隐藏 / 恢复安装建议（标记写在 `<profile>/.dsh-fairyui/mcp-declined`） |
+
+安装产生的 `@local/fgui-mcp` bundle 会出现在插件列表里，可单独启停；它只是一层 `@deepseek-ai/dsh-mcp-client` 配置，参数（工程路径、uv 路径、serverName）都在其 `cordis.patch.yml` 里。
+
+安装前置：`uv`、`git`、可用的 FairyGUI 工程目录；编辑器端插件装好后**需要重新打开工程**才会加载。
+
 ## 内置 Skill
 
 插件随包附带 skill 目录，在 `apply()` 里通过 `ctx.skills.register(...)` 注册为运行期 skill **`fairygui`**（DSH 支持时；不支持则静默跳过），并用 `resourceBase` 指向该目录，按需加载资料：
@@ -61,6 +80,7 @@ skills/
 | `fairyui_package_create` | 按规范新建空包（`assets/<包>/package.xml`） |
 | `fairyui_lint` | 扫描现有包/组件/图片，报告命名违规；支持 `folder`/`components` 聚焦 |
 | `fairyui_open` | 用 FairyGUI 编辑器打开工程 |
+| `fairyui_mcp` | 安装/体检/移除可选的 fgui-agent-bridge MCP（`mcp__fgui__*`），安装建议由运行时上下文驱动 |
 
 ## 识图增强：先裁、再标、后拼、用 diff 收口
 
