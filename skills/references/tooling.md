@@ -1,0 +1,68 @@
+# 工具 ↔ XML 对照
+
+本插件离线读写 FairyGUI 源工程；下表说明每个工具落到的 XML 字段，便于在工具覆盖不到时手工补齐，或反过来用工具替代手改。
+
+## fairyui_build
+
+| 参数 | 落到 XML |
+| --- | --- |
+| `component`、`folder` | `<package>.xml` 的 `<component name path exported>` + 磁盘路径 |
+| `width`/`height` | `<component size="w,h">` |
+| `extention` | `<component extention="…">` + 尾部 `<Extention/>`；省略则保留磁盘已有值 |
+| `controllers` | `<controller name pages="0,页名,1,页名" selected="n"/>` |
+| `scroll` | 根属性 `overflow`/`scroll`/`scrollBar`/`margin`/`clipSoftness` |
+| `nodes[]` | `<displayList>` 子元素 |
+| `nodes[].gears` | 子元素 `<gearDisplay|gearXY|gearSize|gearLook|gearColor|gearIcon|gearText|gearFontSize|gearAni/>` |
+| `nodes[].relations` | 子元素 `<relation target sidePair/>` |
+| `nodes[].scale9grid` | **写回 `package.xml` 的图片资源行**：`<image scale="9grid" scale9grid="l,t,r,b"/>` |
+| `transitions` | `<transition name …>` 块（见下） |
+| `previewPages` | 只影响预览，不写 XML |
+
+`transitions` 元素结构：
+
+```json
+[{
+  "name": "t0",
+  "frameRate": 30,
+  "autoPlay": true,
+  "autoPlayRepeat": -1,
+  "items": [
+    { "time": 0, "type": "XY", "target": "panelComp", "tween": true,
+      "startValue": "-,300", "endValue": "-,0", "duration": 12, "ease": "Expo.Out" }
+  ]
+}]
+```
+
+- `target` 写**节点名**（工具会换算成元素 id），省略表示组件自身。
+- `time > 0` 的补间会自动补一条 `time=0`、`tween="false"` 的锁帧；返回值 `insertedLocks` 列出补了哪些。
+
+## fairyui_transition
+
+| action | 行为 |
+| --- | --- |
+| `list` | 列出组件内所有 transition（名称 + 关键帧数） |
+| `get` | 返回某个 transition 的完整 spec |
+| `set` | 用 spec 新增/替换同名 transition（自动补锁帧） |
+| `remove` | 删除同名 transition |
+| `apply-template` | 读 `templates/<name>.md` 的 XML 片段，替换 `TARGET_ID` 后写入 |
+
+`apply-template` 的可选覆盖：`name`（动效名，默认用模板里的）、`frameRate`（默认沿用模板）、`items` 中 XY 的起止值需要按目标节点实际坐标**手工换算**——模板里的 `startValue`/`endValue` 是绝对坐标，不是相对偏移。
+
+## 其它工具
+
+| 工具 | 说明 |
+| --- | --- |
+| `fairyui_inspect` | 只读；`details:true` 额外解析 controllers / gears / transitions |
+| `fairyui_sync_views` | 生成 `<工程>/../Code/Game/Scripts/UI/View/<包名>/<组件>.cs` |
+| `fairyui_check_views` | 比对 XML 与 .cs：基类、字段集合、GetChildAt 索引、类型、控制器索引 |
+| `fairyui_overlay` | 组件 XML 的节点框叠到示意图，输出矩形表 |
+| `fairyui_diff` | 预览图 vs 示意图，输出 meanDiff / maxDiff / changedPct |
+| `fairyui_lint` | 命名检查，`folder` / `components` 聚焦 |
+
+## 与 MCP 工具的分工
+
+接入 `fgui-agent-bridge` 后会出现 `mcp__fgui__fgui_*`（76 个）：
+
+- **改正在运行的编辑器**（改属性、动效编辑、保存验证、发布、图片/字体导入）→ 用 `mcp__fgui__*`，前提是编辑器已打开该工程。
+- **批量生成、离线改 XML、生成视图类、预览渲染** → 用 `fairyui_*`。
+- 两边都会写同一个 XML 文件：编辑器开着时优先只用 MCP 改，避免编辑器保存覆盖掉磁盘上的离线修改。

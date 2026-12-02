@@ -6,15 +6,43 @@ FairyGUI 工程是纯 XML：`<工程>.fairy` + `assets/<包>/package.xml` + 每�
 
 ## 内置 Skill
 
-插件随包附带 `skills/fairygui.md`，在 `apply()` 里通过 `ctx.skills.register(...)` 注册为运行期 skill **`fairygui`**（DSH 支持时；不支持则静默跳过）。内容整理自 FairyGUI 官方编辑器文档（39 页）与 FairyGUI-unity 官方案例（30 个示例 + UIProject XML），覆盖控件、扩展组件、控制器/齿轮、关联、列表/树/滚动容器、窗口/弹窗/拖放、动效/适配/多语言、发布与代码生成，以及“名字即契约”的运行时结构要求。
+插件随包附带 skill 目录，在 `apply()` 里通过 `ctx.skills.register(...)` 注册为运行期 skill **`fairygui`**（DSH 支持时；不支持则静默跳过），并用 `resourceBase` 指向该目录，按需加载资料：
+
+```
+skills/
+├── fairygui.md             # 入口：第一原则、工程模型、工具流程、动效规则、常见坑
+├── references/             # 10 份专项参考（按需加载）
+│   ├── notes.md            # GObject 属性、颜色格式、blend、URL 规则
+│   ├── component_structure.md  # 组件根节点、overflow、mask、hitTest、scrollBarFlags
+│   ├── elements.md         # image/text/richtext/inputtext/graph/loader/loader3D/movieclip/list/group
+│   ├── components.md       # Button/ProgressBar/Slider/ComboBox/Label/ScrollBar/Tree
+│   ├── gear.md             # 控制器、10 种齿轮
+│   ├── relation.md         # 关联 sidePair 全表
+│   ├── resources.md        # package.xml、九宫格、JTA、字体、音效、atlas
+│   ├── transition.md       # 动效语法、缓动表、锁起始帧规则
+│   ├── transition_templates.md # 模板索引与适配规则
+│   ├── unity_runtime.md    # UIPackage/Window/虚拟列表/扩展类注册
+│   └── tooling.md          # 本插件工具 ↔ XML 字段对照（自有内容）
+├── templates/              # 28 个预制动效模板
+└── THIRD-PARTY.md          # 上游归属（skill-fgui，MIT）
+```
+
+资料中除 `tooling.md` 与 `THIRD-PARTY.md` 外，均整理自开源项目 [skill-fgui](https://github.com/zhushaojun65/skill-fgui)（MIT，Copyright (c) 2026 TheLoneCoder）；另结合 FairyGUI 官方编辑器文档与 FairyGUI-unity 官方案例做了补充。
 
 装好插件后直接对 Agent 说“按 fairygui skill 做这个界面”，或让它调用 `skill` 工具加载 `fairygui`。
+
+## 动效（Transition）
+
+- `fairyui_build` 的 `transitions` 参数直接产出 `<transition>` 块；`target` 写节点名，工具换算成元素 id。
+- `fairyui_transition` 支持 `list` / `get` / `set` / `remove` / `apply-template` / `templates`。
+- **自动补锁帧**：任何 `time > 0` 的补间，若同 target+type 没有 `time=0`、`tween="false"` 的关键帧，工具会补一条并在 `insertedLocks` 里列出——不补的话元素会在延迟期间以静止态闪现（FairyGUI 动效最常见的 bug）。
+- **模板按目标位置重锚定**：模板里的 XY 是相对原点的坐标，`apply-template` 会按目标节点实际 `xy` 平移（`adaptPosition:false` 可关闭），避免整套模板贴到别的位置时元素瞬移。
 
 ## 工具
 
 | 工具 | 用途 |
 | --- | --- |
-| `fairyui_inspect` | 读取工程：包、图片（id/名称/尺寸/九宫格）、元件（id/名称/尺寸/**扩展类型**/`ui://` 地址/控制器/齿轮）、设计分辨率、现有规范；`details:true` 展开控制器与齿轮 |
+| `fairyui_inspect` | 读取工程：包、图片（id/名称/尺寸/九宫格）、元件（id/名称/尺寸/**扩展类型**/`ui://` 地址/控制器/齿轮/动效）、设计分辨率、现有规范；`details:true` 展开控制器、齿轮与动效 |
 | `fairyui_asset_sheet` | 包内图片渲染成带标签的缩略图总览 PNG，便于按名称选素材 |
 | `fairyui_mockup_grid` | 给示意图叠加带刻度的坐标网格，便于量出精确的 `x/y/w/h` |
 | `fairyui_ocr` | Windows 自带 OCR：按 2× 分块识别文字、包围盒与字号估计（中/英） |
@@ -23,7 +51,8 @@ FairyGUI 工程是纯 XML：`<工程>.fairy` + `assets/<包>/package.xml` + 每�
 | `fairyui_palette` | 采样主色/文字色 HEX 与占比，避免目测偏色 |
 | `fairyui_diff` | 预览 vs 示意图差异热力图，返回 `meanDiff`/`changedPct` |
 | `fairyui_guide` | 返回组件识别对照表、节点类型参考、规范文件格式 |
-| `fairyui_build` | 按 JSON 布局规格创建/替换元件，写 XML、出预览、返回 `ui://`；保留已有 `extention`，支持 `previewPages`、`indexChanged`、批量 `components` |
+| `fairyui_build` | 按 JSON 布局规格创建/替换元件，写 XML、出预览、返回 `ui://`；保留已有 `extention`，支持 `previewPages`、`transitions`、`indexChanged`、批量 `components` |
+| `fairyui_transition` | 读写/删除组件的动效；`templates` 列出 28 个内置模板，`apply-template` 按目标节点套用并重锚定坐标 |
 | `fairyui_sync_views` | 按 XML 显示列表重生成 C# 视图类（`GetChildAt` 索引与发布一致） |
 | `fairyui_check_views` | 校验 XML ↔ 视图类：基类、字段集合、`GetChildAt`/`GetControllerAt` 索引、字段类型 |
 | `fairyui_overlay` | 把组件框叠到示意图上，逐像素核对位置与尺寸 |

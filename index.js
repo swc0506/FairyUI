@@ -50,21 +50,70 @@ import { checkViews, componentDetail, resolveComponentEntry, syncViews, viewDir 
 import { parseNumbers, parseXml } from './lib/xml.js';
 import { annotateImage, cropImage, diffImages, paletteImage } from './lib/vision.js';
 import { ocrImage } from './lib/ocr.js';
+import {
+  adaptXyToTarget,
+  buildTransitions,
+  parseTransitionXml,
+  readTransitions,
+  removeTransitionText,
+  upsertTransitionText,
+} from './lib/transitions.js';
 
 export const inject = ['tools'];
 
 const DEFAULT_EDITOR = 'D:\\FairyGUI\\FairyGUI-Editor.exe';
 const DEFAULT_WIDTH = 1136;
 const DEFAULT_HEIGHT = 640;
-// Bundled usage manual registered as a DSH runtime skill (skills/fairygui.md).
-const SKILL_PATH = path.join(import.meta.dirname, 'skills', 'fairygui.md');
+// Bundled usage manual registered as a DSH runtime skill (skills/fairygui.md), with the
+// references/ and templates/ directories resolved to absolute paths in the body.
+const SKILL_DIR = path.join(import.meta.dirname, 'skills');
+const SKILL_PATH = path.join(SKILL_DIR, 'fairygui.md');
+const TEMPLATE_DIR = path.join(SKILL_DIR, 'templates');
 
 function readSkillBody() {
   try {
-    return fs.readFileSync(SKILL_PATH, 'utf8');
+    return fs.readFileSync(SKILL_PATH, 'utf8').replaceAll('{{RESOURCE_DIR}}', SKILL_DIR);
   } catch {
     return '';
   }
+}
+
+/** Transition templates shipped under skills/templates (name -> title). */
+function listTransitionTemplates() {
+  const out = [];
+  let files = [];
+  try {
+    files = fs.readdirSync(TEMPLATE_DIR).filter((file) => file.endsWith('.md'));
+  } catch {
+    return out;
+  }
+  for (const file of files.sort()) {
+    try {
+      const text = fs.readFileSync(path.join(TEMPLATE_DIR, file), 'utf8');
+      const title = (text.match(/^#\s+(.+)$/m) || [])[1] || file;
+      const scene = (text.match(/\*\*适用场景\*\*[:：]\s*(.+)$/m) || [])[1] || '';
+      out.push({ name: file.replace(/\.md$/, ''), title: title.trim(), scene: scene.trim() });
+    } catch {
+      out.push({ name: file.replace(/\.md$/, ''), title: file, scene: '' });
+    }
+  }
+  return out;
+}
+
+function readTransitionTemplate(name) {
+  const clean = String(name || '').trim().replace(/\.md$/, '');
+  if (!/^[A-Za-z0-9_-]+$/.test(clean)) throw new Error(`template "${name}" 名称非法`);
+  const file = path.join(TEMPLATE_DIR, `${clean}.md`);
+  if (!fs.existsSync(file)) {
+    const available = listTransitionTemplates().map((item) => item.name).join(', ');
+    throw new Error(`模板 "${clean}" 不存在；可用：${available}`);
+  }
+  const text = fs.readFileSync(file, 'utf8');
+  const blocks = [...text.matchAll(/```xml\s*\n([\s\S]*?)```/g)].map((m) => m[1]);
+  const block = blocks.find((body) => /<transition\b/.test(body));
+  if (!block) throw new Error(`模板 "${clean}" 里没有 <transition> 代码块`);
+  const fragment = block.slice(block.indexOf('<transition'), block.lastIndexOf('</transition>') + '</transition>'.length);
+  return { name: clean, file, spec: parseTransitionXml(fragment) };
 }
 
 const GUIDE_MARKDOWN = `# FairyGUI 组件识别与拼装参考
@@ -166,6 +215,14 @@ const GUIDE_MARKDOWN = `# FairyGUI 组件识别与拼装参考
 - \`fairyui_check_views\`：逐组件比对基类、字段集合、\`GetChildAt\` 索引、字段类型、\`GetControllerAt\` 索引，返回每条问题。
 - 两个工具都支持 \`components\` 数组与 \`codeRoot\` 覆盖输出目录；批量时单个失败不影响其它。
 - 预览控制器页：\`fairyui_build\` 传 \`previewPages:{stateCtrl:1}\`；跨包组件实例会在预览中合成展开（图片/文本/图形），无法解析时退回占位框。
+
+## 6. 动效（Transition）
+
+- \`fairyui_build\` 的 \`transitions\` 参数直接写 \`<transition>\`：\`[{name, frameRate, autoPlay, autoPlayRepeat, items:[{time, type, target, tween, startValue, endValue, duration, ease, label}]}]\`；\`target\` 写节点名，省略表示组件自身。
+- \`fairyui_transition\`：\`list\` 列出组件现有动效；\`get\`/\`set\`/\`remove\` 读写单个动效；\`templates\` 列出 28 个内置模板；\`apply-template\` + \`template\` + \`target\` 直接套用（如 \`slide_up\`、\`badge_beat\`、\`jelly\`）。
+- 类型：XY/Size/Scale/Rotation/Alpha/Pivot/Skew/Color/ColorFilter/Visible/Animation/Transition/Sound/Shake/Text/Icon；缓动如 \`Sine.Out\`、\`Expo.Out\`、\`Back.Out\`。
+- **延迟补间必须锁起始帧**：\`time>0\` 的补间若没有 \`time=0\`、\`tween="false"\` 的同 target+type 关键帧，元素会在延迟期间以静止态闪现。工具会自动补这条锁帧，并在 \`insertedLocks\` 里列出。
+- 加载更多资料：skill \`fairygui\`（MCP 工具名 \`skill\`）→ references/transition.md 与 references/transition_templates.md。
 `;
 
 function asText(value, summary) {
@@ -262,6 +319,7 @@ function componentEntryInfo(pkg, entry, details = false) {
       extra = {
         controllers: detail.controllers,
         gears: detail.gears,
+        transitions: detail.transitions || [],
       };
     } catch {
       extra = {};
@@ -466,12 +524,13 @@ export function apply(ctx, config) {
       skills.register({
         name: 'fairygui',
         description:
-          'FairyGUI 编辑器与 XML 制作手册：控件/控制器/列表/树/窗口/弹窗/拖放/动效/适配/多语言/发布与代码生成，配合 fairyui_* 工具拼装界面。',
+          'FairyGUI 拼装器手册：XML 结构、元素与扩展组件、控制器/齿轮、关联、列表/树/窗口、动效与 28 个动效模板、资源包与九宫格、Unity 运行时，并说明 fairyui_* 工具与 XML 字段的对应关系。',
         whenToUse:
-          '需要制作或修改 FairyGUI 界面（面板、Feed、弹窗、列表项、按钮/进度条/下拉框模板），或需要弄清编辑器属性、package.xml/组件 XML 结构、发布设置与视图类生成时。',
+          '需要制作或修改 FairyGUI 界面（面板、Feed、弹窗、列表项、按钮/进度条/下拉框模板），需要加动效（入场/退场/循环/提示），或需要弄清编辑器属性、package.xml/组件 XML 结构、发布设置与视图类生成时。',
         source: 'bundled',
         invocation: { modelInvocable: true, userInvocable: true },
         content: skillBody,
+        resourceBase: { kind: 'directory', path: SKILL_DIR },
       }),
     );
   }
@@ -759,6 +818,12 @@ export function apply(ctx, config) {
             'Batch mode: build several components in one call. Items are names (reusing the top-level nodes) or {component, nodes?, width?, height?, folder?, extention?, controllers?, scroll?, exported?}. Each result is independent; one failure does not stop the others.',
           items: { anyOf: [{ type: 'string' }, { type: 'object', additionalProperties: true }] },
         },
+        transitions: {
+          type: 'array',
+          description:
+            'Transitions written after </displayList>. Items: {name, frameRate?, autoPlay?, autoPlayRepeat?, autoPlayDelay?, items:[{time, type, target?, tween?, startValue?, endValue?, duration?, ease?, repeat?, yoyo?, value?, label?, label2?}]}. type is one of XY/Size/Scale/Rotation/Alpha/Pivot/Skew/Color/ColorFilter/Visible/Animation/Transition/Sound/Shake/Text/Icon; target is a node name (omitted = the component itself). A t=0 lock keyframe is inserted automatically for every delayed tween.',
+          items: { type: 'object', additionalProperties: true },
+        },
         background: {
           type: 'string',
           description: 'Preview background color (default #ffffffff).',
@@ -871,6 +936,10 @@ export function apply(ctx, config) {
         expectEmpty: Array.isArray(args.expectEmpty) ? args.expectEmpty : [],
       });
       const exported = args.exported !== undefined ? args.exported : rules?.requireExported !== false;
+      const transitionWarnings = [];
+      const built = Array.isArray(args.transitions) && args.transitions.length > 0
+        ? buildTransitions({ transitions: args.transitions, idByName: compiled.idByName, warnings: transitionWarnings })
+        : { xml: '', insertedLocks: [] };
       const written = writeComponent({
         project,
         pkg,
@@ -883,6 +952,7 @@ export function apply(ctx, config) {
         scroll: args.scroll && typeof args.scroll === 'object' ? args.scroll : {},
         folder,
         extention: args.extention,
+        transitionsXml: built.xml,
       });
       const { entry, file } = written;
       savePackage(pkg);
@@ -892,6 +962,7 @@ export function apply(ctx, config) {
         warnings.push(defaultConventionsWarning(conventions.projectFile || conventionsFile(project)));
       }
       warnings.push(...compiled.warnings);
+      warnings.push(...transitionWarnings);
       if (!written.extention) {
         const reserved = nodes
           .filter((node) => node && typeof node.name === 'string' && RESERVED_NODE_NAMES.has(node.name))
@@ -987,6 +1058,10 @@ export function apply(ctx, config) {
         preview,
         conventions: conventions ? { source: conventions.source, path: conventions.path } : null,
         indexChanged,
+        transitions: Array.isArray(args.transitions) && args.transitions.length > 0
+          ? readTransitions(fs.readFileSync(file, 'utf8')).transitions.map((item) => ({ name: item.name, items: item.items.length }))
+          : [],
+        insertedLocks: built.insertedLocks,
         imported: compiled.imported,
         createdTemplates: compiled.createdTemplates,
         warnings,
@@ -1829,6 +1904,175 @@ export function apply(ctx, config) {
       const out = args.out ? resolveMaybeRelative(args.out, exec, ctx) : undefined;
       if (!fs.existsSync(preview)) throw new Error(`preview not found: ${preview}`);
       return toJson(await diffImages({ image, preview, out, threshold: args.threshold }));
+    },
+  });
+
+  ctx.tools.register({
+    name: 'fairyui_transition',
+    description:
+      'Read, write, remove or template a component Transition (动效). Writes the <transition> block after </displayList> and validates it: known item types, value shapes, easing names, duplicate labels. A t=0 lock keyframe is inserted automatically for every delayed (time>0) tween — without it the element flashes its rest state before the animation starts. action=apply-template reads a bundled template from skills/templates (28: enter/exit/loop/effect/single-component) and substitutes the TARGET_ID with your target node. action=templates lists them.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectParam,
+        package: { type: 'string', description: 'Package name/id; defaults to the only package.' },
+        component: { type: 'string', description: 'Component name or package-relative XML path (e.g. "Panels/Feed/DigFeedPanel.xml").' },
+        action: {
+          type: 'string',
+          enum: ['list', 'get', 'set', 'remove', 'apply-template', 'templates'],
+          description: 'list (default) / get / set / remove / apply-template / templates.',
+        },
+        name: { type: 'string', description: 'Transition name for get/remove, or the override name for apply-template.' },
+        transition: {
+          type: 'object',
+          additionalProperties: true,
+          description:
+            'Transition spec for action=set: {name, frameRate?, autoPlay?, autoPlayRepeat?, autoPlayDelay?, options?, items:[{time, type, target?, tween?, startValue?, endValue?, duration?, ease?, repeat?, yoyo?, value?, label?, label2?, path?}]}.',
+        },
+        template: { type: 'string', description: 'Template name for apply-template (see action=templates).' },
+        target: { type: 'string', description: 'Target node name substituted for TARGET_ID in apply-template.' },
+        adaptPosition: {
+          type: 'boolean',
+          description:
+            'For apply-template: re-anchor the template XY keyframes on the target node actual position (default true). Templates store absolute coordinates, so copying them onto a node elsewhere would jump.',
+        },
+        frameRate: { type: 'number', description: 'Override frameRate for apply-template.' },
+        replace: { type: 'boolean', description: 'For apply-template: replace an existing same-name transition (default true).' },
+      },
+      required: ['project', 'component'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => {
+        if (!value || value.ok === false) return asText(value, 'Transition failed');
+        if (value.templates) return asText(value, `${value.templates.length} transition template(s)`);
+        if (value.action === 'list') return asText(value, `${value.transitions.length} transition(s) in ${value.component}`);
+        if (value.action === 'remove') return asText(value, value.removed ? `Removed ${value.name}` : `No transition ${value.name}`);
+        return asText(value, `${value.action} · ${value.name || value.transition?.name || ''}`);
+      },
+    },
+    isConcurrencySafe: () => false,
+    async execute(args, exec) {
+      const action = String(args.action || 'list');
+      if (action === 'templates') {
+        return toJson({ ok: true, templates: listTransitionTemplates() });
+      }
+      const { project, packages } = openProject(args, exec, ctx);
+      const pkg = findPackage(packages, args.package);
+      const entry = resolveComponentEntry(pkg, args.component);
+      const file = resourceFile(pkg, entry);
+      const componentName = entry.name.replace(/\.xml$/i, '');
+      const original = fs.readFileSync(file, 'utf8');
+
+      if (action === 'list') {
+        const { transitions, nameById } = readTransitions(original);
+        return toJson({
+          ok: true,
+          action,
+          component: componentName,
+          file,
+          transitions: transitions.map((item) => ({
+            name: item.name,
+            frameRate: item.frameRate ?? null,
+            autoPlay: item.autoPlay === true,
+            items: item.items.length,
+            targets: [...new Set(item.items.filter((it) => it.target).map((it) => nameById.get(it.target) || it.target))],
+          })),
+        });
+      }
+
+      if (action === 'get') {
+        const name = String(args.name || '').trim();
+        if (!name) throw new Error('name is required for action=get');
+        const { transitions, nameById } = readTransitions(original);
+        const hit = transitions.find((item) => item.name === name);
+        if (!hit) throw new Error(`transition "${name}" not found in ${componentName}`);
+        return toJson({
+          ok: true,
+          action,
+          component: componentName,
+          file,
+          transition: {
+            ...hit,
+            items: hit.items.map((item) => ({ ...item, targetName: item.target ? nameById.get(item.target) || null : null })),
+          },
+        });
+      }
+
+      if (action === 'remove') {
+        const name = String(args.name || '').trim();
+        if (!name) throw new Error('name is required for action=remove');
+        const { text, removed } = removeTransitionText(original, name);
+        if (removed) fs.writeFileSync(file, text, 'utf8');
+        return toJson({ ok: true, action, component: componentName, file, name, removed });
+      }
+
+      let spec;
+      let adapted = 0;
+      const parseInfo = readTransitions(original);
+      if (action === 'apply-template') {
+        const templateName = String(args.template || '').trim();
+        if (!templateName) throw new Error('template is required for action=apply-template');
+        const loaded = readTransitionTemplate(templateName);
+        spec = loaded.spec;
+        const targetName = String(args.target || '').trim();
+        if (targetName) {
+          if (!parseInfo.idByName.has(targetName)) {
+            throw new Error(
+              `target "${targetName}" 不是该组件的节点名；可用：${[...parseInfo.idByName.keys()].join(', ') || '(无命名节点)'}`,
+            );
+          }
+          spec = { ...spec, items: spec.items.map((item) => (item.target === 'TARGET_ID' ? { ...item, target: targetName } : item)) };
+        }
+        const leftover = spec.items.filter((item) => item.target === 'TARGET_ID');
+        if (leftover.length > 0) {
+          throw new Error(`模板 "${templateName}" 仍需替换 TARGET_ID：请传 target（该组件的节点名）`);
+        }
+        if (args.name) spec = { ...spec, name: String(args.name).trim() };
+        if (args.frameRate !== undefined) spec = { ...spec, frameRate: Number(args.frameRate) };
+        // Templates store absolute XY. Re-anchor XY keyframes on the target's real position so
+        // copying a "from +300px below" template onto a node at y=10 does not teleport it.
+        if (args.adaptPosition !== false && targetName) {
+          const id = parseInfo.idByName.get(targetName);
+          const position = id ? parseInfo.positionById.get(id) : undefined;
+          if (position) {
+            const result = adaptXyToTarget(spec.items, position);
+            spec = { ...spec, items: result.items };
+            adapted = result.adapted;
+          }
+        }
+      } else if (action === 'set') {
+        if (!args.transition || typeof args.transition !== 'object') throw new Error('transition is required for action=set');
+        spec = args.transition;
+      } else {
+        throw new Error(`unknown action "${action}"`);
+      }
+
+      const { idByName } = parseInfo;
+      const warnings = [];
+      if (adapted > 0) warnings.push(`已按目标节点位置重锚定 ${adapted} 条 XY 关键帧（可用 adaptPosition:false 关闭）`);
+      const built = buildTransitions({ transitions: [spec], idByName, warnings });
+      if (built.blocks.length === 0) throw new Error('transition spec produced no output');
+      const block = built.blocks[0];
+      const existing = readTransitions(original).transitions.some((item) => item.name === block.name);
+      if (existing && action === 'apply-template' && args.replace === false) {
+        throw new Error(`transition "${block.name}" 已存在；传 replace: true 覆盖或换一个 name`);
+      }
+      const next = upsertTransitionText(original, block.name, block.xml);
+      fs.writeFileSync(file, next, 'utf8');
+      const after = readTransitions(next);
+      return toJson({
+        ok: true,
+        action,
+        component: componentName,
+        file,
+        name: block.name,
+        replaced: existing,
+        itemCount: after.transitions.find((item) => item.name === block.name)?.items.length ?? 0,
+        insertedLocks: built.insertedLocks,
+        warnings,
+      });
     },
   });
 }
