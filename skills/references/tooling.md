@@ -18,6 +18,8 @@
 | `transitions` | `<transition name …>` 块（见下） |
 | `previewPages` | 只影响预览，不写 XML |
 
+**覆盖已有组件时保留什么**：`extention` 与扩展尾元素的属性（`<Button mode=…/>`、`<ComboBox dropdown=…/>`）、根节点上的 `initName`/`mask`/`reversedMask`/`opaque`/`hitTest`/`bgColor`/`designImage*`、以及文件里已有的 `<transition>` 块都会被保留；**不保留**的是显示列表里不在本次 `nodes` 中的节点（整段重写）。要保留旧节点就把它写进 spec，或改用 `mcp__fgui__fgui_*` 增量修改。
+
 `transitions` 元素结构：
 
 ```json
@@ -46,7 +48,11 @@
 | `remove` | 删除同名 transition |
 | `apply-template` | 读 `templates/<name>.md` 的 XML 片段，替换 `TARGET_ID` 后写入 |
 
-`apply-template` 的可选覆盖：`name`（动效名，默认用模板里的）、`frameRate`（默认沿用模板）、`items` 中 XY 的起止值需要按目标节点实际坐标**手工换算**——模板里的 `startValue`/`endValue` 是绝对坐标，不是相对偏移。
+`apply-template` 的可选覆盖：`name`（动效名，默认用模板里的）、`frameRate`（默认沿用模板）、`adaptPosition`（默认 `true`）。
+
+- `TARGET_ID` 由 `target` 参数自动替换，不用手改。
+- 模板里的 XY 关键帧存的是**相对原点坐标**（如"从 y=300 到 y=0"）；`apply-template` 会读取目标节点真实 `xy` 并整体平移，避免套到别处时元素瞬移。传 `adaptPosition:false` 可保留模板原值（例如目标节点本来就在原点）。
+- 手工复制模板 XML 时不会有这层重锚定，需要自己按目标 `xy` 换算。
 
 ## 其它工具
 

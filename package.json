@@ -1,6 +1,6 @@
 {
   "name": "dsh-fairyui",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "FairyGUI UI builder tools for DeepSeek Harness: inspect projects and assets, build components from a layout spec with controller-page previews and transitions (28 built-in animation templates), generate and verify C# view classes, overlay layout boxes on mockups, and enhance mockup reading with OCR/crop/annotate/palette/diff, open the editor.",

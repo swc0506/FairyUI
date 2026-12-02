@@ -30,7 +30,7 @@ FairyGUI 工程是纯 XML：`<工程>.fairy` + `assets/<包>/package.xml` + 每�
 ```
 skills/
 ├── fairygui.md             # 入口：第一原则、工程模型、工具流程、动效规则、常见坑
-├── references/             # 10 份专项参考（按需加载）
+├── references/             # 12 份专项参考（按需加载）
 │   ├── notes.md            # GObject 属性、颜色格式、blend、URL 规则
 │   ├── component_structure.md  # 组件根节点、overflow、mask、hitTest、scrollBarFlags
 │   ├── elements.md         # image/text/richtext/inputtext/graph/loader/loader3D/movieclip/list/group

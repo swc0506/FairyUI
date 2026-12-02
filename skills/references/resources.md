@@ -62,7 +62,7 @@ FairyGUI 源工程里同名标签可能出现在不同层级，语义不同：
 | `path` | 包内目录，SDK 示例使用 `/`、`/images/`、`/Icons/` 等 |
 | `exported` | 是否导出给外部按 URL 引用 |
 | `scale` | 图片资源缩放模式；SDK 示例确认 `9grid`、`tile` |
-| `scale9grid` | 九宫格区域 `"x,y,w,h"`，仅在 `scale="9grid"` 时使用 |
+| `scale9grid` | 九宫格区域 `"x,y,w,h"`（即 左、上、右边距、下边距），仅在 `scale="9grid"` 时使用 |
 | `duplicatePadding` | 图集边缘复制，常用于避免采样漏边 |
 
 `scale=""` 在 SDK 示例源工程中可见，通常表示编辑器保留的“无特殊缩放模式”。修改已有资源时保留它；新增资源时若不需要九宫格或平铺，优先省略 `scale`，不要把空字符串当作第三种可设计的缩放模式。

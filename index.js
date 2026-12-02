@@ -243,7 +243,7 @@ const GUIDE_MARKDOWN = `# FairyGUI 组件识别与拼装参考
 - \`fairyui_transition\`：\`list\` 列出组件现有动效；\`get\`/\`set\`/\`remove\` 读写单个动效；\`templates\` 列出 28 个内置模板；\`apply-template\` + \`template\` + \`target\` 直接套用（如 \`slide_up\`、\`badge_beat\`、\`jelly\`）。
 - 类型：XY/Size/Scale/Rotation/Alpha/Pivot/Skew/Color/ColorFilter/Visible/Animation/Transition/Sound/Shake/Text/Icon；缓动如 \`Sine.Out\`、\`Expo.Out\`、\`Back.Out\`。
 - **延迟补间必须锁起始帧**：\`time>0\` 的补间若没有 \`time=0\`、\`tween="false"\` 的同 target+type 关键帧，元素会在延迟期间以静止态闪现。工具会自动补这条锁帧，并在 \`insertedLocks\` 里列出。
-- 加载更多资料：skill \`fairygui\`（MCP 工具名 \`skill\`）→ references/transition.md 与 references/transition_templates.md。
+- 加载更多资料：DSH 的 \`skill\` 工具加载 \`fairygui\` 后按需读 references/transition.md 与 references/transition_templates.md。
 `;
 
 function asText(value, summary) {
@@ -606,7 +606,7 @@ export function apply(ctx, config) {
   ctx.tools.register({
     name: 'fairyui_inspect',
     description:
-      'Inspect a FairyGUI project on disk: packages, images (id/name/pixel size/9-slice), components (id/name/size/extension) and the design resolution. Call this first when the user wants to build or modify a FairyGUI UI, so you know which assets you may use. Returns JSON.',
+      'Inspect a FairyGUI project on disk: packages, images (id/name/pixel size/9-slice), components (id/name/size/extension/url), the design resolution and the effective conventions. Pass details:true to also list each component controllers, node gears and existing transitions. Call this first when the user wants to build or modify a FairyGUI UI, so you know which assets you may use. Returns JSON.',
     parameters: {
       type: 'object',
       properties: {
@@ -800,7 +800,7 @@ export function apply(ctx, config) {
       'Components resolve inside the target package, or across packages with asset "Common1/CommonBtn" (the instance gets the src/fileName plus pkg of the source package); list defaultItem/tree templates accept the same form. ' +
       'When design/conventions.json or the bundled defaults apply, the component name, folder, package choice, node name pattern and export flag follow them; the component is written into the conventions componentFolder when one is configured (otherwise the package root), templates into templateFolder and imported images into imageFolder (both likewise default to the package root). ' +
       'Text nodes get autoClearText="true" and lists autoClearItems="true" by default (pass false to keep text/items on publish); node customData is written as the FairyGUI 自定义数据. ' +
-      'When the component already exists its extention is preserved; pass extention to change it ("none" removes it). previewPages:{controllerName:pageId} renders another controller state (gearDisplay/gearColor/gearIcon/gearXY/gearSize). Overwriting an existing component returns indexChanged and warns when GetChildAt indices moved. Batch mode: components:[name|{component,nodes,…}]. ' +
+      'When the component already exists its extention is preserved; pass extention to change it ("none" removes it). Rebuilding keeps the extension marker attributes, the root contract attributes (initName/mask/opaque/hitTest) and existing <transition> blocks, but rewrites the display list. transitions:[{name,frameRate?,autoPlay?,items:[…]}] writes <transition> blocks after </displayList> and auto-inserts a t=0 lock keyframe for every delayed tween. previewPages:{controllerName:pageId} renders another controller state (gearDisplay/gearColor/gearIcon/gearXY/gearSize). Overwriting an existing component returns indexChanged and warns when GetChildAt indices moved. Batch mode: components:[name|{component,nodes,…}]. ' +
       'Returns the component file, its ui:// URL and the preview path (open the preview with read_image).',
     parameters: {
       type: 'object',

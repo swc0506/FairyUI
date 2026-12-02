@@ -9,8 +9,8 @@
 本插件做了以下修改：
 
 1. 合并进 `dsh-fairyui` 的 `fairygui` skill，作为按需加载的 references / templates（入口 `skills/fairygui.md` 负责路由）。
-2. 在 `references/transition.md`、`references/transition_templates.md` 中补充了与 `fairyui_transition` / `fairyui_build(transitions)` 对应的工具用法说明。
-3. 新增 `references/tooling.md`（本插件工具与 XML 写法的对应关系），该文件不是上游内容。
+2. `references/notes.md`、`references/resources.md` 做了两处措辞修正：节点 `id` 的唯一性范围（组件内）与 `scale9grid` 四元组含义（x,y,w,h = 左/上/右边距/下边距）。
+3. 新增 `references/tooling.md`（工具与 XML 字段对照）与 `references/official-notes.md`（FairyGUI 官方编辑器文档与官方 Unity 示例的补充结论），这两个文件不是上游内容。
 4. 模板文件未改动内容，仅随仓库分发。
 
 上游 MIT 许可证全文：

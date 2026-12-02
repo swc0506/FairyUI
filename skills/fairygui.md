@@ -3,7 +3,7 @@
 面向「用 `fairyui_*` 工具生成/修改 FairyGUI 工程，并用 XML 补齐工具覆盖不到的部分」的工作手册。
 
 **资料目录**：`{{RESOURCE_DIR}}`
-- `references/*.md`：按需加载的专项参考（XML 语法、元素、扩展组件、齿轮、关联、资源包、动效、Unity 运行时）
+- `references/*.md`：12 份按需加载的专项参考（XML 语法、元素、扩展组件、齿轮、关联、资源包、动效、Unity 运行时、工具对照、官方文档/案例补充）
 - `templates/*.md`：28 个预制动效模板
 - `THIRD-PARTY.md`：上游归属（skill-fgui，MIT）
 
@@ -22,6 +22,7 @@
 | 要挑现成动效 | `references/transition_templates.md` → 只读选中的 `templates/<名字>.md` |
 | Unity 侧代码（UIPackage/Window/虚拟列表/扩展类） | `references/unity_runtime.md` |
 | 工具 ↔ XML 字段对照 | `references/tooling.md` |
+| 编辑器操作面、官方案例结构契约、运行时契约、真实踩坑 | `references/official-notes.md` |
 
 不要预读全部资料；按上表一次只读需要的那份。
 
@@ -30,7 +31,7 @@
 1. **名字就是契约**：子元件名（`title`/`icon`/`bar`/`grip`/`frame`/`closeButton`/`list`/`indent`/`expandButton`）、控制器名（`button`/`c1`/`expanded`/`leaf`）、过渡名（`t0`）都被运行时代码按字符串引用；改名等于改代码。
 2. **布局用宽高，效果用 Scale**：九宫格与关联只在改宽高时生效；Scale 是整体缩放，九宫格失效、组件内关联不生效。
 3. **匿名件占索引**：`name` 等于 `id`（`n0`/`n17`）的节点不生成 C# 字段，但占 `GetChildAt(i)` 索引；在中间插匿名底板会让后面所有字段位移，必须重跑 `fairyui_sync_views`。
-4. **九宫格只在 `package.xml`**：`<image scale="9grid" scale9grid="l,t,r,b"/>`；组件节点上写 `scale9grid` 无效。
+4. **九宫格只在 `package.xml`**：图片资源行写 `scale="9grid" scale9grid="x,y,w,h"`（左、上、右边距、下边距）；组件节点上写 `scale9grid` 无效——`fairyui_build` 的节点 `scale9grid` 参数会帮你写回资源行。
 5. **动效延迟补间必须锁起始帧**（见 §5，插件会强制补）。
 
 ## 2. 工程与文件模型
@@ -44,7 +45,7 @@ settings/                            # 适配、发布配置
 ```
 
 - `ui://<包名>/<资源名>`（代码侧）与 `ui://<8位包id><资源id>`（编辑器/发布数据）等价。
-- 导出 `exported="true"` 影响：跨包引用、代码动态创建、视图类生成。同包 `src`/`defaultItem` 引用不需要导出；列表项常不导出；窗口内容组件必须导出。
+- 导出 `exported="true"` 影响：跨包引用、代码动态创建、**编辑器发布器生成视图类**。同包 `src`/`defaultItem` 引用不需要导出；列表项常不导出；窗口内容组件必须导出。（`fairyui_sync_views` 是按请求生成，不受导出限制——这与编辑器发布器不同。）
 - 组件 XML 顺序固定：`<component>` → `<controller>*` → `<displayList>` → 扩展尾元素（`<Button/>`）→ `<transition>*`。
 - 没有 `<inputtext>`/`<tree>`/`<window>`/`<button>` 标签：输入框是 `<text input="true">`，树是 `<list treeView="true">`，窗口靠命名约定。
 
@@ -62,6 +63,7 @@ settings/                            # 适配、发布配置
 | `fairyui_sync_views` / `fairyui_check_views` | 生成 / 校验 C# 视图类 |
 | `fairyui_template` | 建扩展模板（Button/Label/ProgressBar/Slider/ComboBox/Tree/Window） |
 | `fairyui_conventions` / `fairyui_lint` / `fairyui_package_create` | 规范读写 / 命名检查 / 建包 |
+| `fairyui_guide` | 返回组件识别对照表、节点类型与规范速查 |
 | `fairyui_open` | 用编辑器打开工程 |
 | `fairyui_mcp` | 安装/体检/移除可选的 fgui-agent-bridge MCP（`mcp__fgui__*`） |
 
@@ -111,7 +113,7 @@ settings/                            # 适配、发布配置
 fairyui_transition { action: "apply-template", template: "slide_up", component: "XxxPanel", target: "panelComp" }
 ```
 
-模板名见 `references/transition_templates.md`（入场 6 / 退场 5 / 循环 5 / 特效 5 / 单组件 7）。适配要点：`target` 换成真实节点名；XY 的 `startValue`/`endValue` 是**绝对坐标**，要按目标节点实际 `xy` 换算；模板默认 `frameRate="30"`，与项目约定不一致时同时换算所有 `time`/`duration`。
+模板名见 `references/transition_templates.md`（入场 6 / 退场 5 / 循环 5 / 特效 5 / 单组件 7）。`apply-template` 会自动做两件事：把 `TARGET_ID` 换成你给的节点、把模板里的 XY 关键帧按该节点的实际 `xy` 重锚定（模板存的是相对原点坐标，直接贴到别的位置会瞬移）。`adaptPosition:false` 可关闭重锚定；`frameRate` 或 `name` 也可覆盖。若手工复制模板 XML，则要自己换算坐标。
 
 ## 6. 发布与视图类
 
@@ -122,7 +124,7 @@ fairyui_transition { action: "apply-template", template: "slide_up", component: 
 
 ## 7. 常见坑
 
-1. 覆盖已有组件会重写显示列表；不在 spec 里的手写节点会丢（`extention` 会保留）。
+1. 覆盖已有组件会重写显示列表；不在 spec 里的手写节点会丢。`extention`、扩展尾元素属性（`Button mode`、`ComboBox dropdown`）、根节点 `initName`/`mask`/`opaque`/`hitTest` 以及已有 `<transition>` 会被保留；要保住旧节点就把它写进 spec，或改用 `mcp__fgui__fgui_*` 增量修改。
 2. 中间插匿名底板 → `indexChanged`，不重生成视图类就运行期取错节点或类型转换崩溃。
 3. `defaultItem` 写组件名/文件名往往不生效，必须 `ui://`。
 4. `autoClearText` / `autoClearItems` 为 true 时发布即清空，示例数据只用于预览。
